@@ -5,104 +5,42 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>HAK North Slope ODPCP</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; background: #f4f6f8; color: #1a202c; }
-    .header { background: #0f2942; color: #fff; padding: 14px 16px; position: sticky; top: 0; z-index: 10; }
-    .header h1 { font-size: 1.1rem; margin: 0 0 8px 0; }
-    .controls { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-    .controls button, .controls input { padding: 8px 10px; border-radius: 6px; border: none; font-size: 0.9rem; }
-    .controls button { background: #0066b2; color: #fff; font-weight: 600; cursor: pointer; }
-    .controls input { width: 140px; }
-    .sections { display: flex; gap: 6px; overflow-x: auto; padding: 10px 16px; background: #e2e8f0; border-bottom: 1px solid #cbd5e0; }
-    .sections button { white-space: nowrap; background: #fff; color: #0f2942; border: 1px solid #cbd5e0; padding: 8px 12px; border-radius: 20px; font-weight: 600; font-size: 0.85rem; cursor: pointer; }
-    .sections button:hover { background: #005a9c; color: #fff; }
-    #status { padding: 8px 16px; font-size: 0.85rem; color: #4a5568; background: #fff; border-bottom: 1px solid #e2e8f0; }
-    #viewer { display: flex; justify-content: center; padding: 12px; overflow-x: auto; }
-    canvas { max-width: 100%; height: auto; box-shadow: 0 2px 8px rgba(0,0,0,0.15); background: #fff; }
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; background: #0f2942; }
+    .header { padding: 10px 14px; color: #fff; }
+    .header h1 { font-size: 1.05rem; margin: 0 0 8px 0; }
+    .sections { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+    .sections button { white-space: nowrap; background: #fff; color: #0f2942; border: none; padding: 8px 12px; border-radius: 20px; font-weight: 600; font-size: 0.85rem; cursor: pointer; }
+    .sections button:hover, .sections button.active { background: #38bdf8; color: #0f2942; }
+    iframe { flex: 1; width: 100%; border: none; background: #fff; }
   </style>
 </head>
 <body>
   <div class="header">
     <h1>HAK North Slope Production ODPCP</h1>
-    <div class="controls">
-      <button onclick="changePage(-1)">◀ Prev</button>
-      <span id="pageInfo" style="font-size:0.9rem;">Loading...</span>
-      <button onclick="changePage(1)">Next ▶</button>
-      <input type="text" id="searchBox" placeholder="Search word..." onkeydown="if(event.key==='Enter') searchDoc()">
-      <button onclick="searchDoc()">Find</button>
+    <div class="sections">
+      <button onclick="jump(1, this)" class="active">Cover (p.1)</button>
+      <button onclick="jump(25, this)">TOC (p.25)</button>
+      <button onclick="jump(35, this)">Part 1: Response (p.35)</button>
+      <button onclick="jump(110, this)">Part 2: Prevention (p.110)</button>
+      <button onclick="jump(135, this)">Part 3: Supplemental (p.135)</button>
+      <button onclick="jump(160, this)">Part 4: BAT (p.160)</button>
+      <button onclick="jump(180, this)">Part 5: RPS (p.180)</button>
+      <button onclick="jump(185, this)">Appendices (p.185)</button>
     </div>
   </div>
 
-  <div class="sections">
-    <button onclick="goToPage(1)">Cover (p.1)</button>
-    <button onclick="goToPage(25)">TOC (p.25)</button>
-    <button onclick="goToPage(35)">Part 1: Response (p.35)</button>
-    <button onclick="goToPage(110)">Part 2: Prevention (p.110)</button>
-    <button onclick="goToPage(135)">Part 3: Supplemental (p.135)</button>
-    <button onclick="goToPage(160)">Part 4: BAT (p.160)</button>
-    <button onclick="goToPage(180)">Part 5: RPS (p.180)</button>
-    <button onclick="goToPage(185)">Appendices (p.185)</button>
-  </div>
-
-  <div id="status">Loading PDF... (28 MB may take a few seconds on first open)</div>
-  <div id="viewer"><canvas id="pdfCanvas"></canvas></div>
+  <iframe id="pdfFrame" src="HAK_NSP_ODPCP.pdf#page=1"></iframe>
 
   <script>
-    var h = ['https:/', 'cloudflare.com', 'ajax/libs/pdf.js/3.11.174'].join('/');
-    var pdfDoc = null, currentPage = 1, searchMatches = [], matchIndex = 0, lastQuery = '';
-    var canvas = document.getElementById('pdfCanvas'), ctx = canvas.getContext('2d');
-
-    var s = document.createElement('script');
-    s.src = h + '/pdf.min.js';
-    s.onload = function() {
-      pdfjsLib.GlobalWorkerOptions.workerSrc = h + '/pdf.worker.min.js';
-      pdfjsLib.getDocument('HAK_NSP_ODPCP.pdf').promise.then(function(pdf) {
-        pdfDoc = pdf;
-        document.getElementById('status').textContent = 'Loaded (' + pdf.numPages + ' pages). Tap a section or search above.';
-        renderPage(1);
-      }).catch(function(err) {
-        document.getElementById('status').textContent = 'Error loading PDF: ' + err.message;
-      });
-    };
-    document.head.appendChild(s);
-
-    function renderPage(num) {
-      if (!pdfDoc || num < 1 || num > pdfDoc.numPages) return;
-      currentPage = num;
-      document.getElementById('pageInfo').textContent = 'Page ' + num + ' / ' + pdfDoc.numPages;
-      pdfDoc.getPage(num).then(function(page) {
-        var viewport = page.getViewport({ scale: 1.5 });
-        canvas.height = viewport.height;
-        canvas.width = viewport.width;
-        page.render({ canvasContext: ctx, viewport: viewport });
-      });
-    }
-
-    function goToPage(num) { renderPage(num); }
-    function changePage(delta) { renderPage(currentPage + delta); }
-
-    async function searchDoc() {
-      var q = document.getElementById('searchBox').value.trim().toLowerCase();
-      if (!q || !pdfDoc) return;
-      if (q === lastQuery && searchMatches.length > 0) {
-        matchIndex = (matchIndex + 1) % searchMatches.length;
-        goToPage(searchMatches[matchIndex]);
-        document.getElementById('status').textContent = 'Match ' + (matchIndex + 1) + ' of ' + searchMatches.length + ' (Page ' + searchMatches[matchIndex] + ')';
-        return;
-      }
-      lastQuery = q; searchMatches = []; matchIndex = 0;
-      document.getElementById('status').textContent = 'Searching all ' + pdfDoc.numPages + ' pages...';
-      for (var i = 1; i <= pdfDoc.numPages; i++) {
-        var page = await pdfDoc.getPage(i);
-        var text = await page.getTextContent();
-        var str = text.items.map(function(item) { return item.str; }).join(' ').toLowerCase();
-        if (str.includes(q)) searchMatches.push(i);
-      }
-      if (searchMatches.length > 0) {
-        goToPage(searchMatches[0]);
-        document.getElementById('status').textContent = 'Found ' + searchMatches.length + ' pages! Showing match 1 on Page ' + searchMatches[0] + ' (tap Find again for next)';
-      } else {
-        document.getElementById('status').textContent = 'No matches found for "' + q + '"';
-      }
+    function jump(page, btn) {
+      document.querySelectorAll('.sections button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      var frame = document.getElementById('pdfFrame');
+      frame.src = 'about:blank';
+      setTimeout(function() {
+        frame.src = 'HAK_NSP_ODPCP.pdf#page=' + page;
+      }, 50);
     }
   </script>
 </body>
