@@ -6,7 +6,7 @@
   <title>HAK North Slope ODPCP</title>
   <style>
     * { box-sizing: border-box; }
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; background: #f4f6f8; color: #1a202c; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; background: #e2e8f0; color: #1a202c; }
     .header { background: #0f2942; color: #fff; padding: 12px 14px; position: sticky; top: 0; z-index: 10; }
     .header h1 { font-size: 1.05rem; margin: 0 0 8px 0; }
     .controls { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
@@ -14,21 +14,21 @@
     .controls button { background: #0066b2; color: #fff; font-weight: 600; cursor: pointer; }
     #pageInput { width: 78px; }
     #searchBox { width: 125px; }
-    .sections { display: flex; gap: 6px; overflow-x: auto; padding: 10px 14px; background: #e2e8f0; border-bottom: 1px solid #cbd5e0; }
-    .sections button { white-space: nowrap; background: #fff; color: #0f2942; border: 1px solid #cbd5e0; padding: 8px 12px; border-radius: 20px; font-weight: 600; font-size: 0.85rem; cursor: pointer; }
+    .sections { display: flex; gap: 6px; overflow-x: auto; padding: 10px 14px; background: #cbd5e0; border-bottom: 1px solid #94a3b8; }
+    .sections button { white-space: nowrap; background: #fff; color: #0f2942; border: 1px solid #94a3b8; padding: 8px 12px; border-radius: 20px; font-weight: 600; font-size: 0.85rem; cursor: pointer; }
     .sections button.active { background: #005a9c; color: #fff; }
-    #status { padding: 8px 14px; font-size: 0.85rem; color: #4a5568; background: #fff; border-bottom: 1px solid #e2e8f0; }
-    #viewer { display: flex; justify-content: center; padding: 10px; overflow-x: auto; }
-    canvas { max-width: 100%; height: auto; box-shadow: 0 2px 8px rgba(0,0,0,0.15); background: #fff; }
+    #status { padding: 8px 14px; font-size: 0.85rem; color: #4a5568; background: #fff; border-bottom: 1px solid #cbd5e0; }
+    #viewer { display: flex; flex-direction: column; align-items: center; padding: 12px; gap: 14px; }
+    .page-wrap { position: relative; max-width: 100%; }
+    .page-label { font-size: 0.75rem; color: #475569; margin-bottom: 4px; font-weight: 600; }
+    canvas { max-width: 100%; height: auto; box-shadow: 0 2px 8px rgba(0,0,0,0.18); background: #fff; display: block; }
+    #loadMoreBtn { display: none; margin: 10px auto 30px auto; padding: 12px 24px; background: #0f2942; color: #fff; border: none; border-radius: 8px; font-size: 0.95rem; font-weight: 600; cursor: pointer; }
   </style>
 </head>
 <body>
   <div class="header">
     <h1>HAK North Slope Production ODPCP</h1>
     <div class="controls">
-      <button onclick="changePage(-1)">◀</button>
-      <span id="pageInfo" style="font-size:0.85rem;">Loading...</span>
-      <button onclick="changePage(1)">▶</button>
       <input type="number" id="pageInput" placeholder="Page #" min="1" onkeydown="if(event.key==='Enter') jumpInput()">
       <button onclick="jumpInput()">Go</button>
       <input type="text" id="searchBox" placeholder="Keyword..." onkeydown="if(event.key==='Enter') searchDoc()">
@@ -53,13 +53,15 @@
   </div>
 
   <div id="status">Loading PDF...</div>
-  <div id="viewer"><canvas id="pdfCanvas"></canvas></div>
+  <div id="viewer"></div>
+  <button id="loadMoreBtn" onclick="loadNextBatch()">Load Next 10 Pages</button>
 
   <script>
     var host = 'unpkg' + '.com';
     var cdn = 'https://' + host + '/pdfjs-dist@3.11.174/build';
-    var pdfDoc = null, currentPage = 1, searchMatches = [], matchIndex = 0, lastQuery = '', activeHighlight = '';
-    var canvas = document.getElementById('pdfCanvas'), ctx = canvas.getContext('2d');
+    var pdfDoc = null, nextStartPage = 1, searchMatches = [], matchIndex = 0, lastQuery = '', activeHighlight = '', renderToken = 0;
+    var viewer = document.getElementById('viewer');
+    var loadMoreBtn = document.getElementById('loadMoreBtn');
 
     var s = document.createElement('script');
     s.src = cdn + '/pdf.min.js';
@@ -67,30 +69,48 @@
       pdfjsLib.GlobalWorkerOptions.workerSrc = cdn + '/pdf.worker.min.js';
       pdfjsLib.getDocument('HAK_NSP_ODPCP.pdf').promise.then(function(pdf) {
         pdfDoc = pdf;
-        document.getElementById('status').textContent = 'Ready (' + pdf.numPages + ' pages). Enter a Page # or tap a section.';
-        renderPage(1);
+        document.getElementById('status').textContent = 'Ready (' + pdf.numPages + ' pages). Tap a section or enter a Page #.';
+        renderBatch(1, 10, '');
       }).catch(function(err) {
         document.getElementById('status').textContent = 'Error: ' + err.message;
       });
     };
     document.head.appendChild(s);
 
-    function renderPage(num, highlightWord) {
-      if (!pdfDoc || num < 1 || num > pdfDoc.numPages) return;
-      currentPage = num;
+    async function renderBatch(startNum, count, highlightWord, append) {
+      if (!pdfDoc || startNum < 1 || startNum > pdfDoc.numPages) return;
+      var myToken = ++renderToken;
       activeHighlight = (highlightWord || '').toLowerCase();
-      document.getElementById('pageInfo').textContent = num + '/' + pdfDoc.numPages;
-      document.getElementById('pageInput').value = '';
-      pdfDoc.getPage(num).then(async function(page) {
+      if (!append) {
+        viewer.innerHTML = '';
+        window.scrollTo(0, 0);
+      }
+      var endNum = Math.min(pdfDoc.numPages, startNum + count - 1);
+      var scrolledToHighlight = false;
+
+      for (var p = startNum; p <= endNum; p++) {
+        if (myToken !== renderToken) return;
+        var wrap = document.createElement('div');
+        wrap.className = 'page-wrap';
+        var label = document.createElement('div');
+        label.className = 'page-label';
+        label.textContent = 'Page ' + p + ' of ' + pdfDoc.numPages;
+        var canvas = document.createElement('canvas');
+        wrap.appendChild(label);
+        wrap.appendChild(canvas);
+        viewer.appendChild(wrap);
+
+        var page = await pdfDoc.getPage(p);
         var viewport = page.getViewport({ scale: 1.5 });
         canvas.height = viewport.height;
         canvas.width = viewport.width;
+        var ctx = canvas.getContext('2d');
         await page.render({ canvasContext: ctx, viewport: viewport }).promise;
 
-        var firstMatchY = null;
         if (activeHighlight) {
           var textContent = await page.getTextContent();
           ctx.fillStyle = 'rgba(255, 230, 0, 0.45)';
+          var firstMatchY = null;
           textContent.items.forEach(function(item) {
             if (item.str && item.str.toLowerCase().includes(activeHighlight)) {
               var tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
@@ -100,40 +120,45 @@
               if (firstMatchY === null) firstMatchY = tx[5] - h;
             }
           });
+          if (firstMatchY !== null && !scrolledToHighlight) {
+            scrolledToHighlight = true;
+            var rect = canvas.getBoundingClientRect();
+            var ratio = rect.height / canvas.height;
+            window.scrollTo({ top: window.scrollY + rect.top + (firstMatchY * ratio) - 140, behavior: 'smooth' });
+          }
         }
+      }
 
-        if (firstMatchY !== null) {
-          var rect = canvas.getBoundingClientRect();
-          var ratio = rect.height / canvas.height;
-          window.scrollTo({ top: window.scrollY + rect.top + (firstMatchY * ratio) - 140, behavior: 'smooth' });
-        } else {
-          window.scrollTo(0, 0);
-        }
-      });
+      nextStartPage = endNum + 1;
+      loadMoreBtn.style.display = (nextStartPage <= pdfDoc.numPages) ? 'block' : 'none';
+    }
+
+    function loadNextBatch() {
+      renderBatch(nextStartPage, 10, activeHighlight, true);
     }
 
     function jump(num, btn) {
       document.querySelectorAll('.sections button').forEach(function(b) { b.classList.remove('active'); });
       if (btn) btn.classList.add('active');
-      renderPage(num, '');
+      document.getElementById('pageInput').value = '';
+      renderBatch(num, 10, '', false);
     }
 
     function jumpInput() {
       var val = parseInt(document.getElementById('pageInput').value, 10);
       if (val >= 1 && pdfDoc && val <= pdfDoc.numPages) {
         document.querySelectorAll('.sections button').forEach(function(b) { b.classList.remove('active'); });
-        renderPage(val, '');
+        document.getElementById('pageInput').value = '';
+        renderBatch(val, 10, '', false);
       }
     }
-
-    function changePage(delta) { renderPage(currentPage + delta, activeHighlight); }
 
     async function searchDoc() {
       var q = document.getElementById('searchBox').value.trim().toLowerCase();
       if (!q || !pdfDoc) return;
       if (q === lastQuery && searchMatches.length > 0) {
         matchIndex = (matchIndex + 1) % searchMatches.length;
-        renderPage(searchMatches[matchIndex], q);
+        renderBatch(searchMatches[matchIndex], 5, q, false);
         document.getElementById('status').textContent = 'Match ' + (matchIndex + 1) + ' of ' + searchMatches.length + ' (Page ' + searchMatches[matchIndex] + ')';
         return;
       }
@@ -146,7 +171,7 @@
         if (str.includes(q)) searchMatches.push(i);
       }
       if (searchMatches.length > 0) {
-        renderPage(searchMatches[0], q);
+        renderBatch(searchMatches[0], 5, q, false);
         document.getElementById('status').textContent = 'Found ' + searchMatches.length + ' pages! Match 1 on Page ' + searchMatches[0] + ' (tap Find again for next)';
       } else {
         document.getElementById('status').textContent = 'No matches for "' + q + '"';
@@ -155,4 +180,5 @@
   </script>
 </body>
 </html>
+
 
