@@ -120,7 +120,7 @@
     s.src = cdn + '/pdf.min.js';
     s.onload = function() {
       pdfjsLib.GlobalWorkerOptions.workerSrc = cdn + '/pdf.worker.min.js';
-      pdfjsLib.getDocument('HAK_NSP_ODPCP.pdf').promise.then(function(pdf) {
+      pdfjsLib.getDocument('SANTOS_NS_ODPCP.pdf').promise.then(function(pdf) {
         pdfDoc = pdf;
         document.getElementById('status').textContent = 'Ready (' + pdf.numPages + ' pages). Enter PDF # or section page (e.g. 1-15, A-2).';
         renderBatch(1, 10, '');
