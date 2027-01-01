@@ -224,15 +224,33 @@
 
         var textContent = await page.getTextContent();
 
-        // 2. Smart TOC links (p.20-32): match section/appendix page numbers OR "Appendix A-F" rows
-        if (p >= 20 && p <= 32) {
+        // 2. Group text items by row on TOC pages (p.24-32) so Appendix A-F rows become clickable
+        if (p >= 24 && p <= 32) {
+          var rows = [];
           textContent.items.forEach(function(item) {
-            var txt = (item.str || '').trim();
-            var target = null;
-            var labelForTip = txt;
+            if (!item.str || !item.str.trim()) return;
+            var tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
+            var y = tx[5];
+            var h = (item.height * viewport.scale || 16) + 8;
+            var foundRow = null;
+            for (var r = 0; r < rows.length; r++) {
+              if (Math.abs(rows[r].y - y) < 8) { foundRow = rows[r]; break; }
+            }
+            if (!foundRow) {
+              foundRow = { y: y, h: h, items: [] };
+              rows.push(foundRow);
+            }
+            foundRow.items.push({ x: tx[4], str: item.str });
+          });
 
-            var codeMatch = txt.match(/(?:^|\s|\.)((?:I|[1-5]|[A-F])-\d+)$/);
-            var appMatch = txt.match(/^Appendix\s+([A-F])\b/i);
+          rows.forEach(function(row) {
+            row.items.sort(function(a, b) { return a.x - b.x; });
+            var lineText = row.items.map(function(i) { return i.str; }).join(' ').replace(/\s+/g, ' ').trim();
+            var target = null;
+            var labelForTip = lineText;
+
+            var codeMatch = lineText.match(/(?:^|\s|\.)((?:I|[1-5]|[A-F])-\d+)\s*$/);
+            var appMatch = lineText.match(/^(?:APPENDIX\s+)?([A-F])\s+(?:Facility|Oil|Exploration|Compliance|Statement|Safety|[A-Z][a-z])/);
 
             if (codeMatch) {
               target = resolvePageInput(codeMatch[1]);
@@ -244,9 +262,7 @@
             }
 
             if (target && target >= 1 && target <= pdfDoc.numPages) {
-              var tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
-              var h = (item.height * viewport.scale || 16) + 6;
-              addHotspot(linkLayer, 6, ((tx[5] - h + 3) / viewport.height) * 100, 88, (h / viewport.height) * 100, target, labelForTip);
+              addHotspot(linkLayer, 6, ((row.y - row.h + 4) / viewport.height) * 100, 88, (row.h / viewport.height) * 100, target, labelForTip);
             }
           });
         }
