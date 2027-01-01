@@ -54,7 +54,6 @@
   </div>
 
   <script>
-    // Automatically detects folder name from URL (e.g. "HAK_NSP_ODPCP") -> loads "HAK_NSP_ODPCP.pdf"
     var pathParts = window.location.pathname.replace(/\/index\.html$/i, '').replace(/\/+$/, '').split('/');
     var FOLDER_NAME = decodeURIComponent(pathParts[pathParts.length - 1] || 'ODPCP');
     var PDF_FILE = FOLDER_NAME + '.pdf';
@@ -83,19 +82,13 @@
       return null;
     }
 
-    async function autoDetectStructure(pdf) {
-      var found = {};
-      var buttons = [{ label: 'Cover (p.1)', page: 1 }];
-
-      // 1. Read PDF Outline (Bookmarks) — survives every revision automatically
-      var outline = await pdf.getOutline();
-      if (outline && outline.length > 0) {
-        for (var i = 0; i < outline.length; i++) {
-          var item = outline[i];
-          var title = (item.title || '').trim();
-          var pNum = await resolveDestPage(pdf, item.dest);
-          if (!pNum) continue;
-
+    async function walkOutline(pdf, items, found) {
+      if (!items || !items.length) return;
+      for (var i = 0; i < items.length; i++) {
+        var item = items[i];
+        var title = (item.title || '').trim();
+        var pNum = await resolveDestPage(pdf, item.dest);
+        if (pNum) {
           if (/table of contents|\btoc\b/i.test(title) && !found['TOC']) found['TOC'] = pNum;
           else if (/^intro/i.test(title) && !found['I']) found['I'] = pNum;
           else if (/^part\s*1\b|^section\s*1\b/i.test(title) && !found['1']) found['1'] = pNum;
@@ -104,24 +97,51 @@
           else if (/^part\s*4\b|^section\s*4\b/i.test(title) && !found['4']) found['4'] = pNum;
           else if (/^part\s*5\b|^section\s*5\b/i.test(title) && !found['5']) found['5'] = pNum;
           else {
-            var appM = title.match(/^appendix\s*([A-Z])\b/i);
+            var appM = title.match(/\bappendix\s*([A-H])\b/i);
             if (appM) {
               var letter = appM[1].toUpperCase();
               if (!found[letter]) found[letter] = pNum;
             }
           }
         }
+        if (item.items && item.items.length > 0) {
+          await walkOutline(pdf, item.items, found);
+        }
       }
+    }
 
-      // 2. Fallback: scan first 40 pages for Table of Contents & section start footers if bookmarks were incomplete
-      var scanLimit = Math.min(pdf.numPages, 40);
-      for (var p = 1; p <= scanLimit; p++) {
-        var page = await pdf.getPage(p);
-        var tc = await page.getTextContent();
-        var joined = tc.items.map(function(it) { return it.str; }).join(' ');
-        if (!found['TOC'] && /table of contents/i.test(joined) && p > 1) found['TOC'] = p;
-        if (!found['I'] && /\bI-1\b/.test(joined) && p > 15) found['I'] = p;
-        if (!found['1'] && /\b1-1\b/.test(joined) && p > 20) found['1'] = p;
+    async function autoDetectStructure(pdf) {
+      var found = {};
+      var buttons = [{ label: 'Cover (p.1)', page: 1 }];
+
+      // 1. Recursively read all PDF Bookmarks (including nested sub-bookmarks)
+      var outline = await pdf.getOutline();
+      await walkOutline(pdf, outline, found);
+
+      // 2. Fallback: scan pages for any missing section or appendix starts
+      var needScan = ['TOC','I','1','2','3','4','5','A','B','C','D','E','F'].some(function(k) { return !found[k]; });
+      if (needScan) {
+        for (var p = 2; p <= pdf.numPages; p++) {
+          var page = await pdf.getPage(p);
+          var tc = await page.getTextContent();
+          var joined = tc.items.map(function(it) { return it.str; }).join(' ');
+          if (!found['TOC'] && p <= 40 && /table of contents/i.test(joined)) found['TOC'] = p;
+          if (!found['I'] && p > 15 && p <= 45 && /\bI-1\b/.test(joined)) found['I'] = p;
+          if (!found['1'] && p > 20 && p <= 60 && /\b1-1\b/.test(joined)) found['1'] = p;
+          if (!found['2'] && p > 50 && /\b2-1\b/.test(joined)) found['2'] = p;
+          if (!found['3'] && p > 80 && /\b3-1\b/.test(joined)) found['3'] = p;
+          if (!found['4'] && p > 100 && /\b4-1\b/.test(joined)) found['4'] = p;
+          if (!found['5'] && p > 120 && /\b5-1\b/.test(joined)) found['5'] = p;
+          if (p > 120) {
+            ['A','B','C','D','E','F','G','H'].forEach(function(ltr) {
+              if (!found[ltr]) {
+                var reCode = new RegExp('\\b' + ltr + '-1\\b');
+                var reDiv = new RegExp('^\\s*APPENDIX\\s+' + ltr + '\\b', 'i');
+                if (reCode.test(joined) || reDiv.test(joined)) found[ltr] = p;
+              }
+            });
+          }
+        }
       }
 
       if (found['TOC']) {
@@ -392,3 +412,4 @@
   </script>
 </body>
 </html>
+

@@ -3,17 +3,18 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>HAK North Slope ODPCP</title>
+  <title>ODPCP Viewer</title>
   <style>
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #e2e8f0; color: #1a202c; display: flex; flex-direction: column; }
     .fixed-top { flex-shrink: 0; z-index: 100; box-shadow: 0 2px 6px rgba(0,0,0,0.18); background: #0f2942; }
     .header { background: #0f2942; color: #fff; padding: 10px 14px; }
     .header h1 { font-size: 1.05rem; margin: 0 0 8px 0; }
+    .header h1 a { float: right; color: #93c5fd; font-size: 0.8rem; text-decoration: none; font-weight: 500; }
     .controls { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
     .controls button, .controls input { padding: 7px 10px; border-radius: 6px; border: none; font-size: 16px; }
     .controls button { background: #0066b2; color: #fff; font-weight: 600; cursor: pointer; }
-    #pageInput { width: 115px; }
+    #pageInput { width: 120px; }
     #searchBox { width: 125px; }
     .sections { display: flex; gap: 6px; overflow-x: auto; padding: 8px 14px; background: #cbd5e0; border-bottom: 1px solid #94a3b8; -webkit-overflow-scrolling: touch; }
     .sections button { white-space: nowrap; background: #fff; color: #0f2942; border: 1px solid #94a3b8; padding: 7px 12px; border-radius: 20px; font-weight: 600; font-size: 0.85rem; cursor: pointer; flex-shrink: 0; }
@@ -34,7 +35,7 @@
 <body>
   <div class="fixed-top">
     <div class="header">
-      <h1>HAK North Slope Production ODPCP</h1>
+      <h1><span id="docTitle">ODPCP Viewer</span> <a href="../">← All Plans</a></h1>
       <div class="controls">
         <input type="text" id="pageInput" placeholder="e.g. 1-15 or 49" onkeydown="if(event.key==='Enter') jumpInput()">
         <button onclick="jumpInput()">Go</button>
@@ -43,24 +44,8 @@
       </div>
     </div>
 
-    <div class="sections">
-      <button onclick="jump(1, this)" class="active">Cover (p.1)</button>
-      <button onclick="jump(25, this)">TOC (p.25)</button>
-      <button onclick="jump(31, this)">Intro (I-1)</button>
-      <button onclick="jump(35, this)">Part 1 (1-1)</button>
-      <button onclick="jump(195, this)">Part 2 (2-1)</button>
-      <button onclick="jump(241, this)">Part 3 (3-1)</button>
-      <button onclick="jump(275, this)">Part 4 (4-1)</button>
-      <button onclick="jump(309, this)">Part 5 (5-1)</button>
-      <button onclick="jump(313, this)">App A (A-1)</button>
-      <button onclick="jump(319, this)">App B (B-1)</button>
-      <button onclick="jump(333, this)">App C (C-1)</button>
-      <button onclick="jump(337, this)">App D (D-1)</button>
-      <button onclick="jump(369, this)">App E (E-1)</button>
-      <button onclick="jump(391, this)">App F (F-1)</button>
-    </div>
-
-    <div id="status">Loading PDF...</div>
+    <div class="sections" id="sectionBar"></div>
+    <div id="status">Loading PDF & auto-detecting sections...</div>
   </div>
 
   <div id="scrollArea">
@@ -69,28 +54,135 @@
   </div>
 
   <script>
+    var pathParts = window.location.pathname.replace(/\/index\.html$/i, '').replace(/\/+$/, '').split('/');
+    var FOLDER_NAME = decodeURIComponent(pathParts[pathParts.length - 1] || 'ODPCP');
+    var PDF_FILE = FOLDER_NAME + '.pdf';
+    var PLAN_TITLE = FOLDER_NAME.replace(/_/g, ' ');
+
+    document.title = PLAN_TITLE;
+    document.getElementById('docTitle').textContent = PLAN_TITLE;
+
     var host = 'unpkg' + '.com';
     var cdn = 'https://' + host + '/pdfjs-dist@3.11.174/build';
     var pdfDoc = null, nextStartPage = 1, searchMatches = [], matchIndex = 0, lastQuery = '', activeHighlight = '', renderToken = 0;
     var viewer = document.getElementById('viewer');
     var scrollArea = document.getElementById('scrollArea');
     var loadMoreBtn = document.getElementById('loadMoreBtn');
+    var sectionBar = document.getElementById('sectionBar');
 
-    var sectionStarts = [
-      { prefix: 'TOC', start: 25 },
-      { prefix: 'I',   start: 31 },
-      { prefix: '1',   start: 35 },
-      { prefix: '2',   start: 195 },
-      { prefix: '3',   start: 241 },
-      { prefix: '4',   start: 275 },
-      { prefix: '5',   start: 309 },
-      { prefix: 'A',   start: 313 },
-      { prefix: 'B',   start: 319 },
-      { prefix: 'C',   start: 333 },
-      { prefix: 'D',   start: 337 },
-      { prefix: 'E',   start: 369 },
-      { prefix: 'F',   start: 391 }
-    ];
+    var sectionStarts = [];
+    var appendixJumpPages = {};
+    var tocPageRange = { min: 15, max: 35 };
+
+    async function resolveDestPage(pdf, dest) {
+      try {
+        var d = (typeof dest === 'string') ? await pdf.getDestination(dest) : dest;
+        if (d && d[0]) return (await pdf.getPageIndex(d[0])) + 1;
+      } catch (e) {}
+      return null;
+    }
+
+    async function walkOutline(pdf, items, found) {
+      if (!items || !items.length) return;
+      for (var i = 0; i < items.length; i++) {
+        var item = items[i];
+        var title = (item.title || '').trim();
+        var pNum = await resolveDestPage(pdf, item.dest);
+        if (pNum) {
+          if (/table of contents|\btoc\b/i.test(title) && !found['TOC']) found['TOC'] = pNum;
+          else if (/^intro/i.test(title) && !found['I']) found['I'] = pNum;
+          else if (/^part\s*1\b|^section\s*1\b/i.test(title) && !found['1']) found['1'] = pNum;
+          else if (/^part\s*2\b|^section\s*2\b/i.test(title) && !found['2']) found['2'] = pNum;
+          else if (/^part\s*3\b|^section\s*3\b/i.test(title) && !found['3']) found['3'] = pNum;
+          else if (/^part\s*4\b|^section\s*4\b/i.test(title) && !found['4']) found['4'] = pNum;
+          else if (/^part\s*5\b|^section\s*5\b/i.test(title) && !found['5']) found['5'] = pNum;
+          else {
+            var appM = title.match(/\bappendix\s*([A-H])\b/i);
+            if (appM) {
+              var letter = appM[1].toUpperCase();
+              if (!found[letter]) found[letter] = pNum;
+            }
+          }
+        }
+        if (item.items && item.items.length > 0) {
+          await walkOutline(pdf, item.items, found);
+        }
+      }
+    }
+
+    async function autoDetectStructure(pdf) {
+      var found = {};
+      var buttons = [{ label: 'Cover (p.1)', page: 1 }];
+
+      // 1. Recursively read all PDF Bookmarks (including nested sub-bookmarks)
+      var outline = await pdf.getOutline();
+      await walkOutline(pdf, outline, found);
+
+      // 2. Fallback: scan pages for any missing section or appendix starts
+      var needScan = ['TOC','I','1','2','3','4','5','A','B','C','D','E','F'].some(function(k) { return !found[k]; });
+      if (needScan) {
+        for (var p = 2; p <= pdf.numPages; p++) {
+          var page = await pdf.getPage(p);
+          var tc = await page.getTextContent();
+          var joined = tc.items.map(function(it) { return it.str; }).join(' ');
+          if (!found['TOC'] && p <= 40 && /table of contents/i.test(joined)) found['TOC'] = p;
+          if (!found['I'] && p > 15 && p <= 45 && /\bI-1\b/.test(joined)) found['I'] = p;
+          if (!found['1'] && p > 20 && p <= 60 && /\b1-1\b/.test(joined)) found['1'] = p;
+          if (!found['2'] && p > 50 && /\b2-1\b/.test(joined)) found['2'] = p;
+          if (!found['3'] && p > 80 && /\b3-1\b/.test(joined)) found['3'] = p;
+          if (!found['4'] && p > 100 && /\b4-1\b/.test(joined)) found['4'] = p;
+          if (!found['5'] && p > 120 && /\b5-1\b/.test(joined)) found['5'] = p;
+          if (p > 120) {
+            ['A','B','C','D','E','F','G','H'].forEach(function(ltr) {
+              if (!found[ltr]) {
+                var reCode = new RegExp('\\b' + ltr + '-1\\b');
+                var reDiv = new RegExp('^\\s*APPENDIX\\s+' + ltr + '\\b', 'i');
+                if (reCode.test(joined) || reDiv.test(joined)) found[ltr] = p;
+              }
+            });
+          }
+        }
+      }
+
+      if (found['TOC']) {
+        tocPageRange = { min: Math.max(2, found['TOC'] - 1), max: Math.min(pdf.numPages, found['TOC'] + 10) };
+      }
+
+      var order = [
+        { key: 'TOC', name: 'TOC',    prefix: 'TOC' },
+        { key: 'I',   name: 'Intro',  prefix: 'I' },
+        { key: '1',   name: 'Part 1', prefix: '1' },
+        { key: '2',   name: 'Part 2', prefix: '2' },
+        { key: '3',   name: 'Part 3', prefix: '3' },
+        { key: '4',   name: 'Part 4', prefix: '4' },
+        { key: '5',   name: 'Part 5', prefix: '5' }
+      ];
+      ['A','B','C','D','E','F','G','H'].forEach(function(ltr) {
+        if (found[ltr]) order.push({ key: ltr, name: 'App ' + ltr, prefix: ltr });
+      });
+
+      sectionStarts = [];
+      appendixJumpPages = {};
+
+      order.forEach(function(sec) {
+        if (found[sec.key]) {
+          sectionStarts.push({ prefix: sec.prefix, start: found[sec.key] });
+          if (/^[A-H]$/.test(sec.key)) appendixJumpPages[sec.key] = found[sec.key];
+          buttons.push({ label: sec.name + ' (p.' + found[sec.key] + ')', page: found[sec.key] });
+        }
+      });
+
+      sectionStarts.sort(function(a, b) { return a.start - b.start; });
+
+      sectionBar.innerHTML = '';
+      buttons.forEach(function(b, idx) {
+        var btn = document.createElement('button');
+        btn.textContent = b.label;
+        if (idx === 0) btn.className = 'active';
+        btn.onclick = function() { jump(b.page, btn); };
+        sectionBar.appendChild(btn);
+      });
+    }
 
     function getFooterLabel(pdfPage) {
       var match = null;
@@ -99,14 +191,15 @@
       }
       if (!match) return '';
       var subPage = pdfPage - match.start + 1;
-      if (match.prefix === 'F') return ' (App F, Page ' + subPage + ')';
       return ' (' + match.prefix + '-' + subPage + ')';
     }
 
     function resolvePageInput(raw) {
       var clean = raw.trim().toUpperCase().replace(/^PAGE\s+/, '');
       if (/^\d+$/.test(clean)) return parseInt(clean, 10);
-      var m = clean.match(/^(TOC|I|[1-5]|[A-F])[\s\-]+(\d+)$/);
+      var appOnly = clean.match(/^APPENDIX\s+([A-H])$/);
+      if (appOnly && appendixJumpPages[appOnly[1]]) return appendixJumpPages[appOnly[1]];
+      var m = clean.match(/^(TOC|I|[1-5]|[A-H])[\s\-]+(\d+)$/);
       if (m) {
         var prefix = m[1], num = parseInt(m[2], 10);
         for (var i = 0; i < sectionStarts.length; i++) {
@@ -120,12 +213,13 @@
     s.src = cdn + '/pdf.min.js';
     s.onload = function() {
       pdfjsLib.GlobalWorkerOptions.workerSrc = cdn + '/pdf.worker.min.js';
-      pdfjsLib.getDocument('HAK_NSP_ODPCP.pdf').promise.then(function(pdf) {
+      pdfjsLib.getDocument(PDF_FILE).promise.then(async function(pdf) {
         pdfDoc = pdf;
-        document.getElementById('status').textContent = 'Ready (' + pdf.numPages + ' pages). Enter PDF # or section page (e.g. 1-15, A-2).';
+        await autoDetectStructure(pdf);
+        document.getElementById('status').textContent = 'Ready (' + pdf.numPages + ' pages). Enter PDF # or section page (e.g. 1-15, A-1).';
         renderBatch(1, 10, '');
       }).catch(function(err) {
-        document.getElementById('status').textContent = 'Error: ' + err.message;
+        document.getElementById('status').textContent = 'Error loading ' + PDF_FILE + ': ' + err.message;
       });
     };
     document.head.appendChild(s);
@@ -183,53 +277,62 @@
         var ctx = canvas.getContext('2d');
         await page.render({ canvasContext: ctx, viewport: viewport }).promise;
 
-        // 1. Activate any built-in PDF internal links (such as TOC hyperlinks)
+        // 1. Activate built-in PDF internal links
         var annotations = await page.getAnnotations();
-        var hasBuiltInLinks = false;
         for (var a = 0; a < annotations.length; a++) {
           var ann = annotations[a];
           if (ann.subtype === 'Link' && ann.dest) {
-            hasBuiltInLinks = true;
-            var dest = (typeof ann.dest === 'string') ? await pdfDoc.getDestination(ann.dest) : ann.dest;
-            if (dest && dest[0]) {
-              var pageIdx = await pdfDoc.getPageIndex(dest[0]);
+            var targetP = await resolveDestPage(pdfDoc, ann.dest);
+            if (targetP) {
               var rect = viewport.convertToViewportRectangle(ann.rect);
               var x1 = Math.min(rect[0], rect[2]), x2 = Math.max(rect[0], rect[2]);
               var y1 = Math.min(rect[1], rect[3]), y2 = Math.max(rect[1], rect[3]);
-              addHotspot(
-                linkLayer,
-                (x1 / viewport.width) * 100,
-                (y1 / viewport.height) * 100,
-                ((x2 - x1) / viewport.width) * 100,
-                ((y2 - y1) / viewport.height) * 100,
-                pageIdx + 1,
-                'Page ' + (pageIdx + 1)
-              );
+              addHotspot(linkLayer, (x1 / viewport.width) * 100, (y1 / viewport.height) * 100, ((x2 - x1) / viewport.width) * 100, ((y2 - y1) / viewport.height) * 100, targetP, 'Page ' + targetP);
             }
           }
         }
 
         var textContent = await page.getTextContent();
 
-        // 2. Fallback on TOC pages (p.25-30): make any printed section page number (e.g. 1-15, A-2) clickable across the full row
-        if (!hasBuiltInLinks && p >= 25 && p <= 30) {
+        // 2. Smart row-grouped TOC links (section codes & Appendix A-H rows)
+        if (p >= tocPageRange.min && p <= tocPageRange.max) {
+          var rows = [];
           textContent.items.forEach(function(item) {
-            var txt = (item.str || '').trim();
-            if (/^(I|[1-5]|[A-F])-\d+$/.test(txt)) {
-              var target = resolvePageInput(txt);
-              if (target && target >= 1 && target <= pdfDoc.numPages) {
-                var tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
-                var h = (item.height * viewport.scale || 16) + 6;
-                addHotspot(
-                  linkLayer,
-                  6,
-                  ((tx[5] - h + 3) / viewport.height) * 100,
-                  88,
-                  (h / viewport.height) * 100,
-                  target,
-                  txt
-                );
-              }
+            if (!item.str || !item.str.trim()) return;
+            var tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
+            var y = tx[5];
+            var h = (item.height * viewport.scale || 16) + 8;
+            var foundRow = null;
+            for (var r = 0; r < rows.length; r++) {
+              if (Math.abs(rows[r].y - y) < 8) { foundRow = rows[r]; break; }
+            }
+            if (!foundRow) {
+              foundRow = { y: y, h: h, items: [] };
+              rows.push(foundRow);
+            }
+            foundRow.items.push({ x: tx[4], str: item.str });
+          });
+
+          rows.forEach(function(row) {
+            row.items.sort(function(a, b) { return a.x - b.x; });
+            var lineText = row.items.map(function(i) { return i.str; }).join(' ').replace(/\s+/g, ' ').trim();
+            var target = null;
+            var labelForTip = lineText;
+
+            var codeMatch = lineText.match(/(?:^|\s|\.)((?:I|[1-5]|[A-H])-\d+)\s*$/);
+            var appMatch = lineText.match(/^(?:APPENDIX\s+)?([A-H])\s+[A-Z][a-z]/);
+
+            if (codeMatch) {
+              target = resolvePageInput(codeMatch[1]);
+              labelForTip = codeMatch[1];
+            } else if (appMatch && appendixJumpPages[appMatch[1].toUpperCase()]) {
+              var letter = appMatch[1].toUpperCase();
+              target = appendixJumpPages[letter];
+              labelForTip = 'Appendix ' + letter;
+            }
+
+            if (target && target >= 1 && target <= pdfDoc.numPages) {
+              addHotspot(linkLayer, 6, ((row.y - row.h + 4) / viewport.height) * 100, 88, (row.h / viewport.height) * 100, target, labelForTip);
             }
           });
         }
@@ -259,9 +362,7 @@
       loadMoreBtn.style.display = (nextStartPage <= pdfDoc.numPages) ? 'block' : 'none';
     }
 
-    function loadNextBatch() {
-      renderBatch(nextStartPage, 10, activeHighlight, true);
-    }
+    function loadNextBatch() { renderBatch(nextStartPage, 10, activeHighlight, true); }
 
     function jump(num, btn) {
       document.querySelectorAll('.sections button').forEach(function(b) { b.classList.remove('active'); });
@@ -279,7 +380,7 @@
         document.getElementById('pageInput').blur();
         renderBatch(target, 10, '', false);
       } else {
-        document.getElementById('status').textContent = 'Invalid page "' + raw + '" — try a number (e.g. 49) or section page (e.g. 1-15, A-2, F-1).';
+        document.getElementById('status').textContent = 'Invalid page "' + raw + '" — try a number (e.g. 49) or section page (e.g. 1-15, A-1).';
       }
     }
 
@@ -311,4 +412,3 @@
   </script>
 </body>
 </html>
-
