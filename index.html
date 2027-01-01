@@ -7,17 +7,18 @@
   <style>
     * { box-sizing: border-box; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; background: #e2e8f0; color: #1a202c; }
-    .header { background: #0f2942; color: #fff; padding: 12px 14px; position: sticky; top: 0; z-index: 10; }
+    .sticky-top { position: sticky; top: 0; z-index: 100; box-shadow: 0 2px 6px rgba(0,0,0,0.15); }
+    .header { background: #0f2942; color: #fff; padding: 10px 14px; }
     .header h1 { font-size: 1.05rem; margin: 0 0 8px 0; }
     .controls { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
     .controls button, .controls input { padding: 7px 10px; border-radius: 6px; border: none; font-size: 0.9rem; }
     .controls button { background: #0066b2; color: #fff; font-weight: 600; cursor: pointer; }
     #pageInput { width: 78px; }
     #searchBox { width: 125px; }
-    .sections { display: flex; gap: 6px; overflow-x: auto; padding: 10px 14px; background: #cbd5e0; border-bottom: 1px solid #94a3b8; }
-    .sections button { white-space: nowrap; background: #fff; color: #0f2942; border: 1px solid #94a3b8; padding: 8px 12px; border-radius: 20px; font-weight: 600; font-size: 0.85rem; cursor: pointer; }
+    .sections { display: flex; gap: 6px; overflow-x: auto; padding: 8px 14px; background: #cbd5e0; border-bottom: 1px solid #94a3b8; }
+    .sections button { white-space: nowrap; background: #fff; color: #0f2942; border: 1px solid #94a3b8; padding: 7px 12px; border-radius: 20px; font-weight: 600; font-size: 0.85rem; cursor: pointer; }
     .sections button.active { background: #005a9c; color: #fff; }
-    #status { padding: 8px 14px; font-size: 0.85rem; color: #4a5568; background: #fff; border-bottom: 1px solid #cbd5e0; }
+    #status { padding: 6px 14px; font-size: 0.8rem; color: #4a5568; background: #fff; border-bottom: 1px solid #cbd5e0; }
     #viewer { display: flex; flex-direction: column; align-items: center; padding: 12px; gap: 14px; }
     .page-wrap { position: relative; max-width: 100%; }
     .page-label { font-size: 0.75rem; color: #475569; margin-bottom: 4px; font-weight: 600; }
@@ -26,33 +27,36 @@
   </style>
 </head>
 <body>
-  <div class="header">
-    <h1>HAK North Slope Production ODPCP</h1>
-    <div class="controls">
-      <input type="number" id="pageInput" placeholder="Page #" min="1" onkeydown="if(event.key==='Enter') jumpInput()">
-      <button onclick="jumpInput()">Go</button>
-      <input type="text" id="searchBox" placeholder="Keyword..." onkeydown="if(event.key==='Enter') searchDoc()">
-      <button onclick="searchDoc()">Find</button>
+  <div class="sticky-top">
+    <div class="header">
+      <h1>HAK North Slope Production ODPCP</h1>
+      <div class="controls">
+        <input type="number" id="pageInput" placeholder="Page #" min="1" onkeydown="if(event.key==='Enter') jumpInput()">
+        <button onclick="jumpInput()">Go</button>
+        <input type="text" id="searchBox" placeholder="Keyword..." onkeydown="if(event.key==='Enter') searchDoc()">
+        <button onclick="searchDoc()">Find</button>
+      </div>
     </div>
+
+    <div class="sections">
+      <button onclick="jump(1, this)" class="active">Cover (p.1)</button>
+      <button onclick="jump(25, this)">TOC (p.25)</button>
+      <button onclick="jump(35, this)">Part 1: Response (p.35)</button>
+      <button onclick="jump(195, this)">Part 2: Prevention (p.195)</button>
+      <button onclick="jump(241, this)">Part 3: Supplemental (p.241)</button>
+      <button onclick="jump(275, this)">Part 4: BAT (p.275)</button>
+      <button onclick="jump(309, this)">Part 5: RPS (p.309)</button>
+      <button onclick="jump(313, this)">App A (p.313)</button>
+      <button onclick="jump(319, this)">App B (p.319)</button>
+      <button onclick="jump(333, this)">App C (p.333)</button>
+      <button onclick="jump(337, this)">App D (p.337)</button>
+      <button onclick="jump(367, this)">App E (p.367)</button>
+      <button onclick="jump(391, this)">App F (p.391)</button>
+    </div>
+
+    <div id="status">Loading PDF...</div>
   </div>
 
-  <div class="sections">
-    <button onclick="jump(1, this)" class="active">Cover (p.1)</button>
-    <button onclick="jump(25, this)">TOC (p.25)</button>
-    <button onclick="jump(35, this)">Part 1: Response (p.35)</button>
-    <button onclick="jump(195, this)">Part 2: Prevention (p.195)</button>
-    <button onclick="jump(241, this)">Part 3: Supplemental (p.241)</button>
-    <button onclick="jump(275, this)">Part 4: BAT (p.275)</button>
-    <button onclick="jump(309, this)">Part 5: RPS (p.309)</button>
-    <button onclick="jump(313, this)">App A (p.313)</button>
-    <button onclick="jump(319, this)">App B (p.319)</button>
-    <button onclick="jump(333, this)">App C (p.333)</button>
-    <button onclick="jump(337, this)">App D (p.337)</button>
-    <button onclick="jump(367, this)">App E (p.367)</button>
-    <button onclick="jump(391, this)">App F (p.391)</button>
-  </div>
-
-  <div id="status">Loading PDF...</div>
   <div id="viewer"></div>
   <button id="loadMoreBtn" onclick="loadNextBatch()">Load Next 10 Pages</button>
 
@@ -69,7 +73,7 @@
       pdfjsLib.GlobalWorkerOptions.workerSrc = cdn + '/pdf.worker.min.js';
       pdfjsLib.getDocument('HAK_NSP_ODPCP.pdf').promise.then(function(pdf) {
         pdfDoc = pdf;
-        document.getElementById('status').textContent = 'Ready (' + pdf.numPages + ' pages). Tap a section or enter a Page #.';
+        document.getElementById('status').textContent = 'Ready (' + pdf.numPages + ' pages). Enter a Page # or tap a section.';
         renderBatch(1, 10, '');
       }).catch(function(err) {
         document.getElementById('status').textContent = 'Error: ' + err.message;
@@ -124,7 +128,7 @@
             scrolledToHighlight = true;
             var rect = canvas.getBoundingClientRect();
             var ratio = rect.height / canvas.height;
-            window.scrollTo({ top: window.scrollY + rect.top + (firstMatchY * ratio) - 140, behavior: 'smooth' });
+            window.scrollTo({ top: window.scrollY + rect.top + (firstMatchY * ratio) - 180, behavior: 'smooth' });
           }
         }
       }
@@ -180,5 +184,4 @@
   </script>
 </body>
 </html>
-
 
