@@ -8,22 +8,30 @@
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 650px; margin: 0 auto; padding: 20px; background: #f4f6f8; color: #1a202c; }
     h1 { font-size: 1.5rem; margin-bottom: 5px; color: #0f2942; }
     p { color: #4a5568; margin-top: 0; margin-bottom: 20px; font-size: 0.95rem; }
-    .btn { display: block; background: #005a9c; color: #ffffff; text-decoration: none; padding: 14px 18px; margin-bottom: 10px; border-radius: 8px; font-weight: 600; font-size: 1rem; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+    .btn { display: block; width: 100%; text-align: left; background: #005a9c; color: #ffffff; border: none; padding: 14px 18px; margin-bottom: 10px; border-radius: 8px; font-weight: 600; font-size: 1rem; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
     .btn:hover { background: #004477; }
     .btn span { display: block; font-size: 0.8rem; font-weight: 400; opacity: 0.85; margin-top: 2px; }
   </style>
 </head>
 <body>
   <h1>HAK North Slope Production ODPCP</h1>
-  <p>Tap a section below to open the PDF directly to that part (use Ctrl+F or "Find on Page" to search keywords):</p>
+  <p>Tap a section below to jump straight to that part in your browser:</p>
 
-  <a class="btn" href="HAK_NSP_ODPCP.pdf#page=1" target="_blank">Open Full PDF (Cover / Page 1)<span>Use browser search to scan the entire document</span></a>
-  <a class="btn" href="HAK_NSP_ODPCP.pdf#page=25" target="_blank">Table of Contents & Acronyms<span>Check exact page numbers for subsections and tables</span></a>
-  <a class="btn" href="HAK_NSP_ODPCP.pdf#page=35" target="_blank">Part 1: Response Action Plan<span>Emergency checklists, notifications, safety, deployment & scenarios</span></a>
-  <a class="btn" href="HAK_NSP_ODPCP.pdf#page=110" target="_blank">Part 2: Prevention Plan<span>Inspections, maintenance, discharge history & detection</span></a>
-  <a class="btn" href="HAK_NSP_ODPCP.pdf#page=135" target="_blank">Part 3: Supplemental Information<span>Facility overview, command system, equipment & sensitive areas</span></a>
-  <a class="btn" href="HAK_NSP_ODPCP.pdf#page=160" target="_blank">Part 4: Best Available Technology (BAT)<span>Technology evaluations and compliance</span></a>
-  <a class="btn" href="HAK_NSP_ODPCP.pdf#page=180" target="_blank">Part 5: Response Planning Standard (RPS)<span>Calculations and planning standards</span></a>
-  <a class="btn" href="HAK_NSP_ODPCP.pdf#page=185" target="_blank">Appendices (Diagrams, Tanks, SDS)<span>Facility maps, oil storage tank tables, and safety data sheets</span></a>
+  <button class="btn" onclick="openPage(1)">Open Full PDF (Cover / Page 1)<span>Use the magnifying glass icon at top-left to search</span></button>
+  <button class="btn" onclick="openPage(25)">Table of Contents & Acronyms<span>Check exact page numbers for subsections and tables</span></button>
+  <button class="btn" onclick="openPage(35)">Part 1: Response Action Plan<span>Emergency checklists, notifications, safety, deployment & scenarios</span></button>
+  <button class="btn" onclick="openPage(110)">Part 2: Prevention Plan<span>Inspections, maintenance, discharge history & detection</span></button>
+  <button class="btn" onclick="openPage(135)">Part 3: Supplemental Information<span>Facility overview, command system, equipment & sensitive areas</span></button>
+  <button class="btn" onclick="openPage(160)">Part 4: Best Available Technology (BAT)<span>Technology evaluations and compliance</span></button>
+  <button class="btn" onclick="openPage(180)">Part 5: Response Planning Standard (RPS)<span>Calculations and planning standards</span></button>
+  <button class="btn" onclick="openPage(185)">Appendices (Diagrams, Tanks, SDS)<span>Facility maps, oil storage tank tables, and safety data sheets</span></button>
+
+  <script>
+    function openPage(pageNum) {
+      var pdfUrl = window.location.origin + window.location.pathname.replace(/index\.html$/, '') + 'HAK_NSP_ODPCP.pdf';
+      var viewerUrl = 'https://github.io' + encodeURIComponent(pdfUrl) + '#page=' + pageNum;
+      window.open(viewerUrl, '_blank');
+    }
+  </script>
 </body>
 </html>
