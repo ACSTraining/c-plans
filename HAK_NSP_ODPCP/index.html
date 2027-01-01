@@ -13,8 +13,8 @@
     .controls { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
     .controls button, .controls input { padding: 7px 10px; border-radius: 6px; border: none; font-size: 16px; }
     .controls button { background: #0066b2; color: #fff; font-weight: 600; cursor: pointer; }
-    #pageInput { width: 82px; }
-    #searchBox { width: 130px; }
+    #pageInput { width: 115px; }
+    #searchBox { width: 125px; }
     .sections { display: flex; gap: 6px; overflow-x: auto; padding: 8px 14px; background: #cbd5e0; border-bottom: 1px solid #94a3b8; -webkit-overflow-scrolling: touch; }
     .sections button { white-space: nowrap; background: #fff; color: #0f2942; border: 1px solid #94a3b8; padding: 7px 12px; border-radius: 20px; font-weight: 600; font-size: 0.85rem; cursor: pointer; flex-shrink: 0; }
     .sections button.active { background: #005a9c; color: #fff; }
@@ -23,7 +23,11 @@
     #viewer { display: flex; flex-direction: column; align-items: center; gap: 14px; }
     .page-wrap { position: relative; max-width: 100%; }
     .page-label { font-size: 0.75rem; color: #475569; margin-bottom: 4px; font-weight: 600; }
-    canvas { max-width: 100%; height: auto; box-shadow: 0 2px 8px rgba(0,0,0,0.18); background: #fff; display: block; }
+    .canvas-box { position: relative; display: inline-block; max-width: 100%; box-shadow: 0 2px 8px rgba(0,0,0,0.18); background: #fff; }
+    canvas { max-width: 100%; height: auto; display: block; }
+    .link-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+    .toc-hotspot { position: absolute; cursor: pointer; border-radius: 3px; transition: background 0.15s; }
+    .toc-hotspot:hover, .toc-hotspot:active { background: rgba(0, 102, 178, 0.18); outline: 1px solid rgba(0, 102, 178, 0.45); }
     #loadMoreBtn { display: none; margin: 14px auto 30px auto; padding: 12px 24px; background: #0f2942; color: #fff; border: none; border-radius: 8px; font-size: 0.95rem; font-weight: 600; cursor: pointer; }
   </style>
 </head>
@@ -32,7 +36,7 @@
     <div class="header">
       <h1>HAK North Slope Production ODPCP</h1>
       <div class="controls">
-        <input type="number" id="pageInput" placeholder="Page #" min="1" onkeydown="if(event.key==='Enter') jumpInput()">
+        <input type="text" id="pageInput" placeholder="e.g. 1-15 or 49" onkeydown="if(event.key==='Enter') jumpInput()">
         <button onclick="jumpInput()">Go</button>
         <input type="text" id="searchBox" placeholder="Keyword..." onkeydown="if(event.key==='Enter') searchDoc()">
         <button onclick="searchDoc()">Find</button>
@@ -42,17 +46,18 @@
     <div class="sections">
       <button onclick="jump(1, this)" class="active">Cover (p.1)</button>
       <button onclick="jump(25, this)">TOC (p.25)</button>
-      <button onclick="jump(35, this)">Part 1: Response (p.35)</button>
-      <button onclick="jump(195, this)">Part 2: Prevention (p.195)</button>
-      <button onclick="jump(241, this)">Part 3: Supplemental (p.241)</button>
-      <button onclick="jump(275, this)">Part 4: BAT (p.275)</button>
-      <button onclick="jump(309, this)">Part 5: RPS (p.309)</button>
-      <button onclick="jump(313, this)">App A (p.313)</button>
-      <button onclick="jump(319, this)">App B (p.319)</button>
-      <button onclick="jump(333, this)">App C (p.333)</button>
-      <button onclick="jump(337, this)">App D (p.337)</button>
-      <button onclick="jump(367, this)">App E (p.367)</button>
-      <button onclick="jump(391, this)">App F (p.391)</button>
+      <button onclick="jump(31, this)">Intro (I-1)</button>
+      <button onclick="jump(35, this)">Part 1 (1-1)</button>
+      <button onclick="jump(195, this)">Part 2 (2-1)</button>
+      <button onclick="jump(241, this)">Part 3 (3-1)</button>
+      <button onclick="jump(275, this)">Part 4 (4-1)</button>
+      <button onclick="jump(309, this)">Part 5 (5-1)</button>
+      <button onclick="jump(313, this)">App A (A-1)</button>
+      <button onclick="jump(319, this)">App B (B-1)</button>
+      <button onclick="jump(333, this)">App C (C-1)</button>
+      <button onclick="jump(337, this)">App D (D-1)</button>
+      <button onclick="jump(367, this)">App E (E-1)</button>
+      <button onclick="jump(391, this)">App F (F-1)</button>
     </div>
 
     <div id="status">Loading PDF...</div>
@@ -71,19 +76,74 @@
     var scrollArea = document.getElementById('scrollArea');
     var loadMoreBtn = document.getElementById('loadMoreBtn');
 
+    var sectionStarts = [
+      { prefix: 'TOC', start: 25 },
+      { prefix: 'I',   start: 31 },
+      { prefix: '1',   start: 35 },
+      { prefix: '2',   start: 195 },
+      { prefix: '3',   start: 241 },
+      { prefix: '4',   start: 275 },
+      { prefix: '5',   start: 309 },
+      { prefix: 'A',   start: 313 },
+      { prefix: 'B',   start: 319 },
+      { prefix: 'C',   start: 333 },
+      { prefix: 'D',   start: 337 },
+      { prefix: 'E',   start: 367 },
+      { prefix: 'F',   start: 391 }
+    ];
+
+    function getFooterLabel(pdfPage) {
+      var match = null;
+      for (var i = 0; i < sectionStarts.length; i++) {
+        if (pdfPage >= sectionStarts[i].start) match = sectionStarts[i];
+      }
+      if (!match) return '';
+      var subPage = pdfPage - match.start + 1;
+      if (match.prefix === 'F') return ' (App F, Page ' + subPage + ')';
+      return ' (' + match.prefix + '-' + subPage + ')';
+    }
+
+    function resolvePageInput(raw) {
+      var clean = raw.trim().toUpperCase().replace(/^PAGE\s+/, '');
+      if (/^\d+$/.test(clean)) return parseInt(clean, 10);
+      var m = clean.match(/^(TOC|I|[1-5]|[A-F])[\s\-]+(\d+)$/);
+      if (m) {
+        var prefix = m[1], num = parseInt(m[2], 10);
+        for (var i = 0; i < sectionStarts.length; i++) {
+          if (sectionStarts[i].prefix === prefix) return sectionStarts[i].start + num - 1;
+        }
+      }
+      return null;
+    }
+
     var s = document.createElement('script');
     s.src = cdn + '/pdf.min.js';
     s.onload = function() {
       pdfjsLib.GlobalWorkerOptions.workerSrc = cdn + '/pdf.worker.min.js';
       pdfjsLib.getDocument('HAK_NSP_ODPCP.pdf').promise.then(function(pdf) {
         pdfDoc = pdf;
-        document.getElementById('status').textContent = 'Ready (' + pdf.numPages + ' pages). Enter a Page # or tap a section.';
+        document.getElementById('status').textContent = 'Ready (' + pdf.numPages + ' pages). Enter PDF # or section page (e.g. 1-15, A-2).';
         renderBatch(1, 10, '');
       }).catch(function(err) {
         document.getElementById('status').textContent = 'Error: ' + err.message;
       });
     };
     document.head.appendChild(s);
+
+    function addHotspot(layer, leftPct, topPct, widthPct, heightPct, targetPage, labelText) {
+      var spot = document.createElement('div');
+      spot.className = 'toc-hotspot';
+      spot.style.left = leftPct + '%';
+      spot.style.top = topPct + '%';
+      spot.style.width = widthPct + '%';
+      spot.style.height = heightPct + '%';
+      spot.title = 'Jump to ' + labelText + ' (PDF p.' + targetPage + ')';
+      spot.onclick = function() {
+        document.querySelectorAll('.sections button').forEach(function(b) { b.classList.remove('active'); });
+        renderBatch(targetPage, 10, '', false);
+      };
+      layer.appendChild(spot);
+    }
 
     async function renderBatch(startNum, count, highlightWord, append) {
       if (!pdfDoc || startNum < 1 || startNum > pdfDoc.numPages) return;
@@ -102,10 +162,18 @@
         wrap.className = 'page-wrap';
         var label = document.createElement('div');
         label.className = 'page-label';
-        label.textContent = 'Page ' + p + ' of ' + pdfDoc.numPages;
+        label.textContent = 'PDF Page ' + p + ' of ' + pdfDoc.numPages + getFooterLabel(p);
+
+        var canvasBox = document.createElement('div');
+        canvasBox.className = 'canvas-box';
         var canvas = document.createElement('canvas');
+        var linkLayer = document.createElement('div');
+        linkLayer.className = 'link-layer';
+
+        canvasBox.appendChild(canvas);
+        canvasBox.appendChild(linkLayer);
         wrap.appendChild(label);
-        wrap.appendChild(canvas);
+        wrap.appendChild(canvasBox);
         viewer.appendChild(wrap);
 
         var page = await pdfDoc.getPage(p);
@@ -115,8 +183,59 @@
         var ctx = canvas.getContext('2d');
         await page.render({ canvasContext: ctx, viewport: viewport }).promise;
 
+        // 1. Activate any built-in PDF internal links (such as TOC hyperlinks)
+        var annotations = await page.getAnnotations();
+        var hasBuiltInLinks = false;
+        for (var a = 0; a < annotations.length; a++) {
+          var ann = annotations[a];
+          if (ann.subtype === 'Link' && ann.dest) {
+            hasBuiltInLinks = true;
+            var dest = (typeof ann.dest === 'string') ? await pdfDoc.getDestination(ann.dest) : ann.dest;
+            if (dest && dest[0]) {
+              var pageIdx = await pdfDoc.getPageIndex(dest[0]);
+              var rect = viewport.convertToViewportRectangle(ann.rect);
+              var x1 = Math.min(rect[0], rect[2]), x2 = Math.max(rect[0], rect[2]);
+              var y1 = Math.min(rect[1], rect[3]), y2 = Math.max(rect[1], rect[3]);
+              addHotspot(
+                linkLayer,
+                (x1 / viewport.width) * 100,
+                (y1 / viewport.height) * 100,
+                ((x2 - x1) / viewport.width) * 100,
+                ((y2 - y1) / viewport.height) * 100,
+                pageIdx + 1,
+                'Page ' + (pageIdx + 1)
+              );
+            }
+          }
+        }
+
+        var textContent = await page.getTextContent();
+
+        // 2. Fallback on TOC pages (p.25-30): make any printed section page number (e.g. 1-15, A-2) clickable across the full row
+        if (!hasBuiltInLinks && p >= 25 && p <= 30) {
+          textContent.items.forEach(function(item) {
+            var txt = (item.str || '').trim();
+            if (/^(I|[1-5]|[A-F])-\d+$/.test(txt)) {
+              var target = resolvePageInput(txt);
+              if (target && target >= 1 && target <= pdfDoc.numPages) {
+                var tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
+                var h = (item.height * viewport.scale || 16) + 6;
+                addHotspot(
+                  linkLayer,
+                  6,
+                  ((tx[5] - h + 3) / viewport.height) * 100,
+                  88,
+                  (h / viewport.height) * 100,
+                  target,
+                  txt
+                );
+              }
+            }
+          });
+        }
+
+        // 3. Highlight keyword search matches
         if (activeHighlight) {
-          var textContent = await page.getTextContent();
           ctx.fillStyle = 'rgba(255, 230, 0, 0.45)';
           var firstMatchY = null;
           textContent.items.forEach(function(item) {
@@ -152,12 +271,15 @@
     }
 
     function jumpInput() {
-      var val = parseInt(document.getElementById('pageInput').value, 10);
-      if (val >= 1 && pdfDoc && val <= pdfDoc.numPages) {
+      var raw = document.getElementById('pageInput').value;
+      var target = resolvePageInput(raw);
+      if (target && target >= 1 && pdfDoc && target <= pdfDoc.numPages) {
         document.querySelectorAll('.sections button').forEach(function(b) { b.classList.remove('active'); });
         document.getElementById('pageInput').value = '';
         document.getElementById('pageInput').blur();
-        renderBatch(val, 10, '', false);
+        renderBatch(target, 10, '', false);
+      } else {
+        document.getElementById('status').textContent = 'Invalid page "' + raw + '" — try a number (e.g. 49) or section page (e.g. 1-15, A-2, F-1).';
       }
     }
 
@@ -168,7 +290,7 @@
       if (q === lastQuery && searchMatches.length > 0) {
         matchIndex = (matchIndex + 1) % searchMatches.length;
         renderBatch(searchMatches[matchIndex], 5, q, false);
-        document.getElementById('status').textContent = 'Match ' + (matchIndex + 1) + ' of ' + searchMatches.length + ' (Page ' + searchMatches[matchIndex] + ')';
+        document.getElementById('status').textContent = 'Match ' + (matchIndex + 1) + ' of ' + searchMatches.length + ' — PDF p.' + searchMatches[matchIndex] + getFooterLabel(searchMatches[matchIndex]);
         return;
       }
       lastQuery = q; searchMatches = []; matchIndex = 0;
@@ -181,7 +303,7 @@
       }
       if (searchMatches.length > 0) {
         renderBatch(searchMatches[0], 5, q, false);
-        document.getElementById('status').textContent = 'Found ' + searchMatches.length + ' pages! Match 1 on Page ' + searchMatches[0] + ' (tap Find again for next)';
+        document.getElementById('status').textContent = 'Found ' + searchMatches.length + ' pages! Match 1 — PDF p.' + searchMatches[0] + getFooterLabel(searchMatches[0]);
       } else {
         document.getElementById('status').textContent = 'No matches for "' + q + '"';
       }
@@ -189,5 +311,3 @@
   </script>
 </body>
 </html>
-
-
