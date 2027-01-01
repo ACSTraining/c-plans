@@ -73,6 +73,7 @@
     var sectionStarts = [];
     var appendixJumpPages = {};
     var frontMatterEnd = 45;
+    var topOutlineLog = [];
 
     async function resolveDestPage(pdf, dest) {
       try {
@@ -82,12 +83,15 @@
       return null;
     }
 
-    async function walkOutline(pdf, items, found) {
+    async function walkOutline(pdf, items, found, depth) {
       if (!items || !items.length) return;
       for (var i = 0; i < items.length; i++) {
         var item = items[i];
         var title = (item.title || '').trim();
         var pNum = await resolveDestPage(pdf, item.dest);
+        if (depth <= 1 && title) {
+          topOutlineLog.push(title + (pNum ? ' (p.' + pNum + ')' : ''));
+        }
         if (pNum) {
           if (/^(?:table of )?contents\b|\btoc\b/i.test(title) && !found['TOC']) found['TOC'] = pNum;
           else if (/^intro/i.test(title) && !found['I']) found['I'] = pNum;
@@ -105,7 +109,7 @@
           }
         }
         if (item.items && item.items.length > 0) {
-          await walkOutline(pdf, item.items, found);
+          await walkOutline(pdf, item.items, found, depth + 1);
         }
       }
     }
@@ -113,41 +117,41 @@
     async function autoDetectStructure(pdf) {
       var found = {};
       var buttons = [{ label: 'Cover (p.1)', page: 1 }];
+      topOutlineLog = [];
 
       // 1. Recursively read all PDF Bookmarks (including nested sub-bookmarks)
       var outline = await pdf.getOutline();
-      await walkOutline(pdf, outline, found);
+      await walkOutline(pdf, outline, found, 0);
 
-      // 2. Scan pages for any missing sections/appendices (and verify TOC is a real TOC heading, not body text)
+      // 2. Only scan page headers/footers for sections NOT already found in bookmarks
       var needScan = ['TOC','I','1','2','3','4','5','A','B','C','D','E','F'].some(function(k) { return !found[k]; });
       if (needScan) {
         for (var p = 2; p <= pdf.numPages; p++) {
           var page = await pdf.getPage(p);
           var tc = await page.getTextContent();
-          var joined = tc.items.map(function(it) { return it.str; }).join(' ');
-          var firstChars = joined.trim().slice(0, 120);
+          var items = tc.items.map(function(it) { return it.str.trim(); }).filter(Boolean);
+          var joined = items.join(' ');
+          var firstChars = joined.slice(0, 120);
+          // Footer/header isolated token check (prevents matching body text like "see 4-1")
+          var edgeTokens = items.slice(0, 6).concat(items.slice(-6));
 
           if (!found['TOC'] && p <= 45 && /^(?:table of )?contents\b/i.test(firstChars)) found['TOC'] = p;
-          if (!found['I'] && p > 10 && p <= 50 && /\bI-1\b/.test(joined)) found['I'] = p;
-          if (!found['1'] && p > 10 && p <= 70 && /\b1-1\b/.test(joined)) found['1'] = p;
-          if (!found['2'] && p > 40 && /\b2-1\b/.test(joined)) found['2'] = p;
-          if (!found['3'] && p > 60 && /\b3-1\b/.test(joined)) found['3'] = p;
-          if (!found['4'] && p > 80 && /\b4-1\b/.test(joined)) found['4'] = p;
-          if (!found['5'] && p > 100 && /\b5-1\b/.test(joined)) found['5'] = p;
+          if (!found['I'] && p > 10 && p <= 50 && edgeTokens.indexOf('I-1') !== -1) found['I'] = p;
+          if (!found['1'] && edgeTokens.indexOf('1-1') !== -1) found['1'] = p;
+          if (!found['2'] && edgeTokens.indexOf('2-1') !== -1) found['2'] = p;
+          if (!found['3'] && edgeTokens.indexOf('3-1') !== -1) found['3'] = p;
+          if (!found['4'] && edgeTokens.indexOf('4-1') !== -1) found['4'] = p;
+          if (!found['5'] && edgeTokens.indexOf('5-1') !== -1) found['5'] = p;
 
-          if (p > 100) {
-            ['A','B','C','D','E','F','G','H'].forEach(function(ltr) {
-              if (!found[ltr]) {
-                var reCode = new RegExp('\\b' + ltr + '-1\\b');
-                var reDiv = new RegExp('^\\s*APPENDIX\\s+' + ltr + '\\b', 'i');
-                if (reCode.test(joined) || reDiv.test(firstChars)) found[ltr] = p;
-              }
-            });
-          }
+          ['A','B','C','D','E','F','G','H'].forEach(function(ltr) {
+            if (!found[ltr]) {
+              var reDiv = new RegExp('^\\s*APPENDIX\\s+' + ltr + '\\b', 'i');
+              if (edgeTokens.indexOf(ltr + '-1') !== -1 || reDiv.test(firstChars)) found[ltr] = p;
+            }
+          });
         }
       }
 
-      // Discard false-positive TOC if it appears after Part 1 starts (e.g., PBU has no TOC)
       if (found['TOC'] && found['1'] && found['TOC'] >= found['1']) {
         delete found['TOC'];
       }
@@ -222,7 +226,13 @@
       pdfjsLib.getDocument(PDF_FILE).promise.then(async function(pdf) {
         pdfDoc = pdf;
         await autoDetectStructure(pdf);
-        document.getElementById('status').textContent = 'Ready (' + pdf.numPages + ' pages). Enter PDF # or section page (e.g. 1-15, A-1).';
+        var infoMsg = 'Ready (' + pdf.numPages + ' pages).';
+        if (sectionStarts.length < 4 && topOutlineLog.length > 0) {
+          infoMsg += ' Bookmarks: ' + topOutlineLog.slice(0, 10).join(' | ');
+        } else {
+          infoMsg += ' Enter PDF # or section page (e.g. 1-15, A-1).';
+        }
+        document.getElementById('status').textContent = infoMsg;
         renderBatch(1, 10, '');
       }).catch(function(err) {
         document.getElementById('status').textContent = 'Error loading ' + PDF_FILE + ': ' + err.message;
@@ -326,7 +336,7 @@
             var labelForTip = lineText;
 
             var codeMatch = lineText.match(/(?:^|\s|\.)((?:I|[1-5]|[A-H])-\d+)\s*$/);
-            var appMatch = lineText.match(/^(?:APPENDIX\s+)?([A-H])\s+[A-Z][a-z]/);
+            var appMatch = lineText.match(/^(?:APPENDIX\s+)?([A-H])\s+[A-Z]/i);
 
             if (codeMatch) {
               target = resolvePageInput(codeMatch[1]);
