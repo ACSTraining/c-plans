@@ -58,7 +58,7 @@
   <script>
     var host = 'unpkg' + '.com';
     var cdn = 'https://' + host + '/pdfjs-dist@3.11.174/build';
-    var pdfDoc = null, currentPage = 1, searchMatches = [], matchIndex = 0, lastQuery = '';
+    var pdfDoc = null, currentPage = 1, searchMatches = [], matchIndex = 0, lastQuery = '', activeHighlight = '';
     var canvas = document.getElementById('pdfCanvas'), ctx = canvas.getContext('2d');
 
     var s = document.createElement('script');
@@ -75,42 +75,65 @@
     };
     document.head.appendChild(s);
 
-    function renderPage(num) {
+    function renderPage(num, highlightWord) {
       if (!pdfDoc || num < 1 || num > pdfDoc.numPages) return;
       currentPage = num;
+      activeHighlight = (highlightWord || '').toLowerCase();
       document.getElementById('pageInfo').textContent = num + '/' + pdfDoc.numPages;
       document.getElementById('pageInput').value = '';
-      pdfDoc.getPage(num).then(function(page) {
+      pdfDoc.getPage(num).then(async function(page) {
         var viewport = page.getViewport({ scale: 1.5 });
         canvas.height = viewport.height;
         canvas.width = viewport.width;
-        page.render({ canvasContext: ctx, viewport: viewport });
-        window.scrollTo(0, 0);
+        await page.render({ canvasContext: ctx, viewport: viewport }).promise;
+
+        var firstMatchY = null;
+        if (activeHighlight) {
+          var textContent = await page.getTextContent();
+          ctx.fillStyle = 'rgba(255, 230, 0, 0.45)';
+          textContent.items.forEach(function(item) {
+            if (item.str && item.str.toLowerCase().includes(activeHighlight)) {
+              var tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
+              var h = item.height * viewport.scale || 16;
+              var w = item.width * viewport.scale;
+              ctx.fillRect(tx[4], tx[5] - h, w, h + 4);
+              if (firstMatchY === null) firstMatchY = tx[5] - h;
+            }
+          });
+        }
+
+        if (firstMatchY !== null) {
+          var rect = canvas.getBoundingClientRect();
+          var ratio = rect.height / canvas.height;
+          window.scrollTo({ top: window.scrollY + rect.top + (firstMatchY * ratio) - 140, behavior: 'smooth' });
+        } else {
+          window.scrollTo(0, 0);
+        }
       });
     }
 
     function jump(num, btn) {
       document.querySelectorAll('.sections button').forEach(function(b) { b.classList.remove('active'); });
       if (btn) btn.classList.add('active');
-      renderPage(num);
+      renderPage(num, '');
     }
 
     function jumpInput() {
       var val = parseInt(document.getElementById('pageInput').value, 10);
       if (val >= 1 && pdfDoc && val <= pdfDoc.numPages) {
         document.querySelectorAll('.sections button').forEach(function(b) { b.classList.remove('active'); });
-        renderPage(val);
+        renderPage(val, '');
       }
     }
 
-    function changePage(delta) { renderPage(currentPage + delta); }
+    function changePage(delta) { renderPage(currentPage + delta, activeHighlight); }
 
     async function searchDoc() {
       var q = document.getElementById('searchBox').value.trim().toLowerCase();
       if (!q || !pdfDoc) return;
       if (q === lastQuery && searchMatches.length > 0) {
         matchIndex = (matchIndex + 1) % searchMatches.length;
-        renderPage(searchMatches[matchIndex]);
+        renderPage(searchMatches[matchIndex], q);
         document.getElementById('status').textContent = 'Match ' + (matchIndex + 1) + ' of ' + searchMatches.length + ' (Page ' + searchMatches[matchIndex] + ')';
         return;
       }
@@ -123,7 +146,7 @@
         if (str.includes(q)) searchMatches.push(i);
       }
       if (searchMatches.length > 0) {
-        renderPage(searchMatches[0]);
+        renderPage(searchMatches[0], q);
         document.getElementById('status').textContent = 'Found ' + searchMatches.length + ' pages! Match 1 on Page ' + searchMatches[0] + ' (tap Find again for next)';
       } else {
         document.getElementById('status').textContent = 'No matches for "' + q + '"';
@@ -132,3 +155,4 @@
   </script>
 </body>
 </html>
+
