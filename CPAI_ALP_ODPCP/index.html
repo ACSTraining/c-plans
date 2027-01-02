@@ -93,13 +93,13 @@
           topOutlineLog.push(title + (pNum ? ' (p.' + pNum + ')' : ''));
         }
         if (pNum) {
-          if (/^(?:table of )?contents\b|\btoc\b/i.test(title) && !found['TOC']) found['TOC'] = pNum;
+          if (/(?:master\s+)?table of contents|^contents\b|\btoc\b/i.test(title) && !found['TOC']) found['TOC'] = pNum;
           else if (/^intro/i.test(title) && !found['I']) found['I'] = pNum;
-          else if (/^(?:part|section)\s*1\b|^1[\.\s\-]+(?:emergency|response)/i.test(title) && !found['1']) found['1'] = pNum;
-          else if (/^(?:part|section)\s*2\b|^2[\.\s\-]+prevention/i.test(title) && !found['2']) found['2'] = pNum;
-          else if (/^(?:part|section)\s*3\b|^3[\.\s\-]+supplemental/i.test(title) && !found['3']) found['3'] = pNum;
-          else if (/^(?:part|section)\s*4\b|^4[\.\s\-]+best available/i.test(title) && !found['4']) found['4'] = pNum;
-          else if (/^(?:part|section)\s*5\b|^5[\.\s\-]+response planning/i.test(title) && !found['5']) found['5'] = pNum;
+          else if ((/^(?:part|section)\s*(?:1|I)\b/i.test(title) || (depth <= 1 && /^1(?:\.0)?[\s\.\:\-]+[A-Za-z]/.test(title))) && !found['1']) found['1'] = pNum;
+          else if ((/^(?:part|section)\s*(?:2|II)\b/i.test(title) || (depth <= 1 && /^2(?:\.0)?[\s\.\:\-]+[A-Za-z]/.test(title))) && !found['2']) found['2'] = pNum;
+          else if ((/^(?:part|section)\s*(?:3|III)\b/i.test(title) || (depth <= 1 && /^3(?:\.0)?[\s\.\:\-]+[A-Za-z]/.test(title))) && !found['3']) found['3'] = pNum;
+          else if ((/^(?:part|section)\s*(?:4|IV)\b/i.test(title) || (depth <= 1 && /^4(?:\.0)?[\s\.\:\-]+[A-Za-z]/.test(title))) && !found['4']) found['4'] = pNum;
+          else if ((/^(?:part|section)\s*(?:5|V)\b/i.test(title) || (depth <= 1 && /^5(?:\.0)?[\s\.\:\-]+[A-Za-z]/.test(title))) && !found['5']) found['5'] = pNum;
           else {
             var appM = title.match(/\bappendix\s*([A-H])\b/i);
             if (appM) {
@@ -123,7 +123,7 @@
       var outline = await pdf.getOutline();
       await walkOutline(pdf, outline, found, 0);
 
-      // 2. Only scan page headers/footers for sections NOT already found in bookmarks
+      // 2. Scan page headers/footers for any missing sections or Master/Main TOC
       var needScan = ['TOC','I','1','2','3','4','5','A','B','C','D','E','F'].some(function(k) { return !found[k]; });
       if (needScan) {
         for (var p = 2; p <= pdf.numPages; p++) {
@@ -131,22 +131,22 @@
           var tc = await page.getTextContent();
           var items = tc.items.map(function(it) { return it.str.trim(); }).filter(Boolean);
           var joined = items.join(' ');
-          var firstChars = joined.slice(0, 120);
-          // Footer/header isolated token check (prevents matching body text like "see 4-1")
-          var edgeTokens = items.slice(0, 6).concat(items.slice(-6));
+          var firstChars = joined.slice(0, 160);
+          var edgeJoined = items.slice(0, 8).concat(items.slice(-8)).join(' ').replace(/\s*-\s*/g, '-');
 
-          if (!found['TOC'] && p <= 45 && /^(?:table of )?contents\b/i.test(firstChars)) found['TOC'] = p;
-          if (!found['I'] && p > 10 && p <= 50 && edgeTokens.indexOf('I-1') !== -1) found['I'] = p;
-          if (!found['1'] && edgeTokens.indexOf('1-1') !== -1) found['1'] = p;
-          if (!found['2'] && edgeTokens.indexOf('2-1') !== -1) found['2'] = p;
-          if (!found['3'] && edgeTokens.indexOf('3-1') !== -1) found['3'] = p;
-          if (!found['4'] && edgeTokens.indexOf('4-1') !== -1) found['4'] = p;
-          if (!found['5'] && edgeTokens.indexOf('5-1') !== -1) found['5'] = p;
+          if (!found['TOC'] && p <= 45 && /(?:master\s+)?table of contents/i.test(joined)) found['TOC'] = p;
+          if (!found['I'] && p > 5 && p <= 50 && /\bI-1\b/.test(edgeJoined)) found['I'] = p;
+          if (!found['1'] && /\b1-1\b/.test(edgeJoined)) found['1'] = p;
+          if (!found['2'] && /\b2-1\b/.test(edgeJoined)) found['2'] = p;
+          if (!found['3'] && /\b3-1\b/.test(edgeJoined)) found['3'] = p;
+          if (!found['4'] && /\b4-1\b/.test(edgeJoined)) found['4'] = p;
+          if (!found['5'] && /\b5-1\b/.test(edgeJoined)) found['5'] = p;
 
           ['A','B','C','D','E','F','G','H'].forEach(function(ltr) {
             if (!found[ltr]) {
+              var reCode = new RegExp('\\b' + ltr + '-1\\b');
               var reDiv = new RegExp('^\\s*APPENDIX\\s+' + ltr + '\\b', 'i');
-              if (edgeTokens.indexOf(ltr + '-1') !== -1 || reDiv.test(firstChars)) found[ltr] = p;
+              if (reCode.test(edgeJoined) || reDiv.test(firstChars)) found[ltr] = p;
             }
           });
         }
@@ -194,6 +194,14 @@
       });
     }
 
+    function isTocOrSectionStartPage(p) {
+      if (p >= 2 && p <= frontMatterEnd) return true;
+      for (var i = 0; i < sectionStarts.length; i++) {
+        if (p >= sectionStarts[i].start && p <= sectionStarts[i].start + 2) return true;
+      }
+      return false;
+    }
+
     function getFooterLabel(pdfPage) {
       var match = null;
       for (var i = 0; i < sectionStarts.length; i++) {
@@ -227,8 +235,8 @@
         pdfDoc = pdf;
         await autoDetectStructure(pdf);
         var infoMsg = 'Ready (' + pdf.numPages + ' pages).';
-        if (sectionStarts.length < 4 && topOutlineLog.length > 0) {
-          infoMsg += ' Bookmarks: ' + topOutlineLog.slice(0, 10).join(' | ');
+        if (sectionStarts.length < 5 && topOutlineLog.length > 0) {
+          infoMsg += ' Bookmarks: ' + topOutlineLog.slice(0, 12).join(' | ');
         } else {
           infoMsg += ' Enter PDF # or section page (e.g. 1-15, A-1).';
         }
@@ -310,8 +318,8 @@
 
         var textContent = await page.getTextContent();
 
-        // 2. Smart row-grouped TOC & List of Appendices links across all front-matter pages
-        if (p >= 2 && p <= frontMatterEnd) {
+        // 2. Smart row-grouped TOC & per-section TOC links
+        if (isTocOrSectionStartPage(p)) {
           var rows = [];
           textContent.items.forEach(function(item) {
             if (!item.str || !item.str.trim()) return;
@@ -428,5 +436,3 @@
   </script>
 </body>
 </html>
-
-
