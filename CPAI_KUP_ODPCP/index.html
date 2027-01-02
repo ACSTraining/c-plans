@@ -72,6 +72,7 @@
 
     var sectionStarts = [];
     var appendixJumpPages = {};
+    var lastValidAppendixPage = null;
     var frontMatterEnd = 45;
     var topOutlineLog = [];
 
@@ -83,7 +84,7 @@
       return null;
     }
 
-    async function walkOutline(pdf, items, found, depth) {
+    async function walkOutline(pdf, items, found, appLabels, depth) {
       if (!items || !items.length) return;
       for (var i = 0; i < items.length; i++) {
         var item = items[i];
@@ -101,31 +102,38 @@
           else if ((/^(?:part|section)\s*(?:4|IV)\b/i.test(title) || (depth <= 1 && /^4(?:\.0)?[\s\.\:\-]+[A-Za-z]/.test(title))) && !found['4']) found['4'] = pNum;
           else if ((/^(?:part|section)\s*(?:5|V)\b/i.test(title) || (depth <= 1 && /^5(?:\.0)?[\s\.\:\-]+[A-Za-z]/.test(title))) && !found['5']) found['5'] = pNum;
           else {
-            var appM = title.match(/\bappendix\s*([A-H])\b/i);
+            var appM = title.match(/\b(appendix|addendum)\s*([A-H])\b/i);
             if (appM) {
-              var letter = appM[1].toUpperCase();
-              if (!found[letter]) found[letter] = pNum;
+              var kind = /^addendum/i.test(appM[1]) ? 'Add' : 'App';
+              var letter = appM[2].toUpperCase();
+              if (!found[letter]) {
+                found[letter] = pNum;
+                appLabels[letter] = kind + ' ' + letter;
+              }
             }
           }
         }
         if (item.items && item.items.length > 0) {
-          await walkOutline(pdf, item.items, found, depth + 1);
+          await walkOutline(pdf, item.items, found, appLabels, depth + 1);
         }
       }
     }
 
     async function autoDetectStructure(pdf) {
       var found = {};
+      var appLabels = {};
       var buttons = [{ label: 'Cover (p.1)', page: 1 }];
       topOutlineLog = [];
 
-      // 1. Recursively read all PDF Bookmarks (including nested sub-bookmarks)
+      // 1. Recursively read all PDF Bookmarks (including Appendix & Addendum entries)
       var outline = await pdf.getOutline();
-      await walkOutline(pdf, outline, found, 0);
+      await walkOutline(pdf, outline, found, appLabels, 0);
 
-      // 2. Scan page headers/footers for any missing sections or Master/Main TOC
-      var needScan = ['TOC','I','1','2','3','4','5','A','B','C','D','E','F'].some(function(k) { return !found[k]; });
-      if (needScan) {
+      // 2. Scan page headers/footers only for missing core sections (and Addendum/Appendix divider pages)
+      var needCoreScan = ['TOC','I','1','2','3','4','5'].some(function(k) { return !found[k]; });
+      var hasAnyAppendix = ['A','B','C','D','E','F','G','H'].some(function(k) { return !!found[k]; });
+
+      if (needCoreScan || !hasAnyAppendix) {
         for (var p = 2; p <= pdf.numPages; p++) {
           var page = await pdf.getPage(p);
           var tc = await page.getTextContent();
@@ -142,13 +150,19 @@
           if (!found['4'] && /\b4-1\b/.test(edgeJoined)) found['4'] = p;
           if (!found['5'] && /\b5-1\b/.test(edgeJoined)) found['5'] = p;
 
-          ['A','B','C','D','E','F','G','H'].forEach(function(ltr) {
-            if (!found[ltr]) {
-              var reCode = new RegExp('\\b' + ltr + '-1\\b');
-              var reDiv = new RegExp('^\\s*APPENDIX\\s+' + ltr + '\\b', 'i');
-              if (reCode.test(edgeJoined) || reDiv.test(firstChars)) found[ltr] = p;
-            }
-          });
+          if (!hasAnyAppendix && p > (found['5'] || 50)) {
+            ['A','B','C','D','E','F','G','H'].forEach(function(ltr) {
+              if (!found[ltr]) {
+                var reDiv = new RegExp('^\\s*(APPENDIX|ADDENDUM)\\s+' + ltr + '\\b', 'i');
+                var divMatch = firstChars.match(reDiv);
+                var reCode = new RegExp('\\b' + ltr + '-1\\b');
+                if (divMatch || reCode.test(edgeJoined)) {
+                  found[ltr] = p;
+                  appLabels[ltr] = (divMatch && /^addendum/i.test(divMatch[1]) ? 'Add ' : 'App ') + ltr;
+                }
+              }
+            });
+          }
         }
       }
 
@@ -168,16 +182,20 @@
         { key: '5',   name: 'Part 5', prefix: '5' }
       ];
       ['A','B','C','D','E','F','G','H'].forEach(function(ltr) {
-        if (found[ltr]) order.push({ key: ltr, name: 'App ' + ltr, prefix: ltr });
+        if (found[ltr]) order.push({ key: ltr, name: appLabels[ltr] || ('App ' + ltr), prefix: ltr });
       });
 
       sectionStarts = [];
       appendixJumpPages = {};
+      lastValidAppendixPage = null;
 
       order.forEach(function(sec) {
         if (found[sec.key]) {
           sectionStarts.push({ prefix: sec.prefix, start: found[sec.key] });
-          if (/^[A-H]$/.test(sec.key)) appendixJumpPages[sec.key] = found[sec.key];
+          if (/^[A-H]$/.test(sec.key)) {
+            appendixJumpPages[sec.key] = found[sec.key];
+            lastValidAppendixPage = found[sec.key];
+          }
           buttons.push({ label: sec.name + ' (p.' + found[sec.key] + ')', page: found[sec.key] });
         }
       });
@@ -215,13 +233,20 @@
     function resolvePageInput(raw) {
       var clean = raw.trim().toUpperCase().replace(/^PAGE\s+/, '');
       if (/^\d+$/.test(clean)) return parseInt(clean, 10);
-      var appOnly = clean.match(/^APPENDIX\s+([A-H])$/);
-      if (appOnly && appendixJumpPages[appOnly[1]]) return appendixJumpPages[appOnly[1]];
+      var appOnly = clean.match(/^(?:APPENDIX|ADDENDUM)\s+([A-H])$/);
+      if (appOnly) {
+        if (appendixJumpPages[appOnly[1]]) return appendixJumpPages[appOnly[1]];
+        if (lastValidAppendixPage) return lastValidAppendixPage;
+      }
       var m = clean.match(/^(TOC|I|[1-5]|[A-H])[\s\-]+(\d+)$/);
       if (m) {
         var prefix = m[1], num = parseInt(m[2], 10);
         for (var i = 0; i < sectionStarts.length; i++) {
           if (sectionStarts[i].prefix === prefix) return sectionStarts[i].start + num - 1;
+        }
+        // If TOC has a typo referencing a non-existent appendix letter (like SAV's "D"), route to the last valid appendix
+        if (/^[A-H]$/.test(prefix) && lastValidAppendixPage) {
+          return Math.min(pdfDoc ? pdfDoc.numPages : 9999, lastValidAppendixPage + num - 1);
         }
       }
       return null;
@@ -344,14 +369,14 @@
             var labelForTip = lineText;
 
             var codeMatch = lineText.match(/(?:^|\s|\.)((?:I|[1-5]|[A-H])-\d+)\s*$/);
-            var appMatch = lineText.match(/^(?:APPENDIX\s+)?([A-H])\s+[A-Z]/i);
+            var appMatch = lineText.match(/^(?:(?:APPENDIX|ADDENDUM)\s+)?([A-H])\s+[A-Z]/i);
 
             if (codeMatch) {
               target = resolvePageInput(codeMatch[1]);
               labelForTip = codeMatch[1];
-            } else if (appMatch && appendixJumpPages[appMatch[1].toUpperCase()]) {
+            } else if (appMatch) {
               var letter = appMatch[1].toUpperCase();
-              target = appendixJumpPages[letter];
+              target = appendixJumpPages[letter] || lastValidAppendixPage;
               labelForTip = 'Appendix ' + letter;
             }
 
@@ -436,3 +461,4 @@
   </script>
 </body>
 </html>
+
